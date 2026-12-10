@@ -71,10 +71,13 @@ input[type=text]{width:100%;font-size:16px;padding:10px 12px;border-radius:12px;
 .per{padding:6px 0;border-top:1px solid var(--line);color:var(--ink)}.per span{color:var(--dim)}
 .alert{background:#5a1a0e;border-radius:10px;padding:8px 10px;margin-bottom:6px;color:var(--ink)}
 input[type=date]{font-size:16px;padding:8px 10px;border-radius:12px;border:1px solid var(--line);background:#111412;color:var(--ink);color-scheme:dark;min-height:44px}
-.chips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;scrollbar-width:none}
-.chips button{flex:none;border:0;border-radius:12px;background:var(--panel2);min-width:52px;min-height:44px;padding:0 12px;font-weight:700;cursor:pointer}
-.chips button[aria-pressed=true]{background:var(--ink);color:#1b1f1c}
-.chips i{font-style:normal;background:var(--blaze);color:#1b1f1c;border-radius:8px;padding:0 6px;font-size:13px;margin-left:4px}
+.stlist{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
+.strow{display:flex;align-items:center;gap:10px;width:100%;border:0;border-radius:12px;background:var(--panel2);min-height:48px;padding:0 14px;font-weight:700;font-size:17px;cursor:pointer;text-align:left}
+.strow>span:first-child{flex:1}
+.strow[aria-expanded=true]{background:var(--ink);color:#1b1f1c}
+.strow i{font-style:normal;background:var(--blaze);color:#1b1f1c;border-radius:8px;padding:1px 7px;font-size:13px}
+.chev{width:16px;text-align:center}
+.spbox{padding:4px 0 6px 10px;border-left:3px solid var(--blaze);margin-left:8px}
 .sprow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0 8px}
 .chk.sp{padding:8px 12px;min-height:44px}
 .unit{padding:6px 0}.unit .s{margin-left:20px}
@@ -391,7 +394,7 @@ $('bPins').onclick=()=>{
 map.on('click',e=>{if(pinMode){pinMode=false;$('bPin').classList.remove('on');addPin(e.latlng)}else identify(e.latlng)});
 
 // ---------- layers panel ----------
-let huntSt=store.get('huntSt',null)||HUNT_ST.find(k=>inState(map.getCenter(),k))||'CO';
+let huntSt=store.get('huntSt',null);if(huntSt==null)huntSt=HUNT_ST.find(k=>inState(map.getCenter(),k))||'';
 $('bLayers').onclick=()=>{
   if(sheetMode==='layers')return closeSheet();
   const c=(k,t,s)=>`<label class="chk"><input type="checkbox" data-k="${k}" ${on[k]?'checked':''}><span>${t}<small>${s}</small></span></label>`;
@@ -401,8 +404,7 @@ $('bLayers').onclick=()=>{
    <div class="legend">${LEG.map(l=>`<span><span class="sw" style="background:${l[1]}"></span>${l[0]}</span>`).join('')}</div>
    ${c('parcels','Private property lines and owners','Montana, Colorado, Texas, North Carolina, Washington and Wisconsin. Zoom in close to see lines (Wisconsin needs very close).')}
    ${c('units','Hunt units','Pick a state, then the species you hunt.')}
-   <div class="chips" role="tablist">${HUNT_ST.map(k=>{const n=UNITS.filter(u=>u.st===k&&uOn.has(u.id)).length;return `<button role="tab" data-s="${k}" aria-pressed="${k===huntSt}">${k}${n?' <i>'+n+'</i>':''}</button>`}).join('')}</div>
-   <div id="spList"></div>
+   <div id="stList" class="stlist"></div>
    <div class="grp">Weather and fire</div>
    ${c('radar','Weather radar','Live US radar, refreshes every 5 minutes. Tap the map and choose Weather here for forecast and past weather.')}
    ${c('fireNow','Current wildfires','Active fire perimeters and fire starts (NIFC). Tap a red dot for details.')}
@@ -411,16 +413,21 @@ $('bLayers').onclick=()=>{
    <div class="legend">${AGE.map(a=>`<span><span class="sw" style="background:${a[1]}"></span>${a[2]}</span>`).join('')}</div>
    <p class="note">Always confirm boundaries and regulations with the state agency before you hunt. Data comes from BLM, USGS, Esri, NIFC, the National Weather Service, Open-Meteo, Iowa Environmental Mesonet and state wildlife and GIS agencies.</p>`);
   $('shB').querySelectorAll('[data-k]').forEach(i=>i.onchange=()=>{const k=i.dataset.k;on[k]=i.checked;i.checked?OVER[k].addTo(map):map.removeLayer(OVER[k]);store.set('layers',on);lowz()});
-  const drawSp=()=>{const us=UNITS.filter(u=>u.st===huntSt);
-    $('spList').innerHTML=`<div class="sprow"><b>${esc(STATES[huntSt].name)}</b><button class="btn" id="spGo">Go there</button></div>`+us.map(u=>`<label class="chk sp"><input type="checkbox" data-u="${u.id}" ${uOn.has(u.id)?'checked':''}><span class="sw" style="background:${SP[u.sp][1]}"></span><span>${esc(u.label||SP[u.sp][0])}${u.note?'<small>'+esc(u.note)+'</small>':''}</span></label>`).join('')+
-     `<div class="btns"><button class="btn" id="spNone">Turn off all ${esc(huntSt)}</button></div>`;
+  const drawSp=()=>{
+    $('stList').innerHTML=HUNT_ST.map(k=>{const us=UNITS.filter(u=>u.st===k),n=us.filter(u=>uOn.has(u.id)).length,open=k===huntSt;
+      return `<button class="strow" data-s="${k}" aria-expanded="${open}"><span>${esc(STATES[k].name)}</span>${n?'<i>'+n+' on</i>':''}<span class="chev">${open?'▴':'▾'}</span></button>`+
+      (open?`<div class="spbox">${us.map(u=>`<label class="chk sp"><input type="checkbox" data-u="${u.id}" ${uOn.has(u.id)?'checked':''}><span class="sw" style="background:${SP[u.sp][1]}"></span><span>${esc(u.label||SP[u.sp][0])}${u.note?'<small>'+esc(u.note)+'</small>':''}</span></label>`).join('')}
+        <div class="btns"><button class="btn" id="spGo">Go to ${esc(STATES[k].name)}</button><button class="btn" id="spNone">Turn all off</button></div></div>`:'')}).join('');
+    $('stList').querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{huntSt=huntSt===b.dataset.s?'':b.dataset.s;store.set('huntSt',huntSt);drawSp();
+      const r=$('stList').querySelector(`[data-s="${b.dataset.s}"]`);r&&r.scrollIntoView({block:'nearest'})});
+    if(!huntSt)return;
+    const us=UNITS.filter(u=>u.st===huntSt);
     $('spGo').onclick=()=>{const b=STATES[huntSt].bb;map.fitBounds([[b[0],b[1]],[b[2],b[3]]])};
-    $('spNone').onclick=()=>{us.forEach(u=>uOn.delete(u.id));syncUnits();drawSp();chipCounts()};
-    $('spList').querySelectorAll('[data-u]').forEach(i=>i.onchange=()=>{i.checked?uOn.add(i.dataset.u):uOn.delete(i.dataset.u);
+    $('spNone').onclick=()=>{us.forEach(u=>uOn.delete(u.id));syncUnits();drawSp()};
+    $('stList').querySelectorAll('[data-u]').forEach(i=>i.onchange=()=>{i.checked?uOn.add(i.dataset.u):uOn.delete(i.dataset.u);
       if(i.checked&&!on.units){on.units=true;unitLyr.addTo(map);store.set('layers',on);$('shB').querySelector('[data-k=units]').checked=true}
-      syncUnits();chipCounts()})};
-  const chipCounts=()=>$('shB').querySelectorAll('[data-s]').forEach(b=>{const n=UNITS.filter(u=>u.st===b.dataset.s&&uOn.has(u.id)).length;b.innerHTML=esc(b.dataset.s)+(n?' <i>'+n+'</i>':'')});
-  $('shB').querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{huntSt=b.dataset.s;store.set('huntSt',huntSt);$('shB').querySelectorAll('[data-s]').forEach(x=>x.setAttribute('aria-pressed',x===b));drawSp()});
+      syncUnits();const n=us.filter(u=>uOn.has(u.id)).length,row=$('stList').querySelector(`[data-s="${huntSt}"]`);
+      row.querySelector('i')?.remove();if(n)row.querySelector('.chev').insertAdjacentHTML('beforebegin','<i>'+n+' on</i>')})};
   drawSp();
   $('shB').querySelectorAll('[data-y]').forEach(b=>b.onclick=()=>{histYears=+b.dataset.y;store.set('histYears',histYears);fireHist.setWhere(histWhere());
     $('shB').querySelectorAll('[data-y]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
