@@ -122,6 +122,8 @@ const STATES={
  MT:{name:'Montana',bb:[44.35,-116.06,49.01,-104.03]},
  WY:{name:'Wyoming',bb:[40.99,-111.06,45.01,-104.05]},
  ID:{name:'Idaho',bb:[41.99,-117.25,49.01,-111.04]},
+ CA:{name:'California',bb:[32.5,-124.5,42.01,-114.1]},
+ NV:{name:'Nevada',bb:[35.0,-120.01,42.01,-114.03]},
  UT:{name:'Utah',bb:[36.99,-114.06,42.01,-109.04]},
  OR:{name:'Oregon',bb:[41.99,-124.7,46.3,-116.45]},
  WA:{name:'Washington',bb:[45.54,-124.85,49.01,-116.9]},
@@ -169,12 +171,29 @@ const UNITS=[
  H('ID','ez','elk','https://gisportal-idfg.idaho.gov/hosting/rest/services/Hunting/MapServer/1',{kind:'Elk Zone',label:'Elk zones'}),
  ...[['deer','Deer'],['elk','Elk'],['ant','Pronghorn'],['moose','Moose'],['bear','Bear'],['sheep','Rocky Mtn Sheep'],['sheep','California Sheep'],['goat','Goat'],['turkey','Turkey']].map(([sp,bg],i)=>
    H('ID','ch'+i,sp,IDC,{where:`BigGame='${bg}' AND Year=${ID_YEAR}`,kind:bg+' Controlled Hunt Area',label:bg+' controlled hunts',many:true,lbl:p=>p.AreaID||p.HuntArea,sub:p=>p.HuntArea||''})),
- H('UT','all','all','https://dwrmapserv.utah.gov/dwrarcgis/rest/services/hunt/Boundaries_and_Tables_for_HuntP/FeatureServer/0',{kind:'Hunt boundary',label:'All hunt boundaries',note:'Utah publishes every species in one overlapping layer',many:true,noLabels:true,link:'https://wildlife.utah.gov/hunting/maps.html'}),
- H('OR','wmu','all','https://nrimp.dfw.state.or.us/arcgis/rest/services/ODFW_Admin/WildlifeManagementUnits/MapServer/0',{def:true,kind:'WMU',note:'Used for all big game',lbl:p=>p.UNIT_NAME,link:'https://myodfw.com/big-game-hunting'}),
+ H('CA','deer','deer','https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds342_fpu/FeatureServer/0',{def:true,kind:'Deer Zone',lbl:p=>p.ZONE_LTR,sub:p=>p.Zone_Nam||'',link:'https://wildlife.ca.gov/Hunting/Deer'}),
+ H('CA','deera','deer','https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds3242_fpu/FeatureServer/0',{kind:'Deer Archery Hunt',label:'Deer archery hunts',many:true,link:'https://wildlife.ca.gov/Hunting/Deer'}),
+ H('CA','deerx','deer','https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds3241_fpu/FeatureServer/0',{kind:'Deer Additional Hunt',label:'Deer additional hunts',many:true,link:'https://wildlife.ca.gov/Hunting/Deer'}),
+ H('CA','elk','elk','https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds786_fpu/FeatureServer/0',{kind:'Elk Zone',lbl:p=>p.NAME,sub:p=>p.FORMALNAME||'',link:'https://wildlife.ca.gov/Hunting/Elk'}),
+ H('CA','ant','ant','https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds787_fpu/FeatureServer/0',{kind:'Pronghorn Zone',lbl:p=>p.Zone,sub:p=>p.Hunt_Name||'',link:'https://wildlife.ca.gov/Hunting/Pronghorn-Antelope'}),
+ H('CA','sheep','sheep','https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds784_fpu/FeatureServer/0',{kind:'Bighorn Sheep Zone',lbl:p=>p.Zone_Num,sub:p=>p.Name||'',link:'https://wildlife.ca.gov/Hunting/Bighorn-Sheep'}),
+ H('CA','bear','bear','https://services2.arcgis.com/Uq9r85Potqm3MfRV/arcgis/rest/services/biosds2807_fpu/FeatureServer/0',{kind:'Bear Area',lbl:p=>p.Zone_Name,sub:()=>'',link:'https://wildlife.ca.gov/Hunting/Bear'}),
+ H('NV','unit','all','https://services.arcgis.com/RyxlXSfFi87rAosq/ArcGIS/rest/services/NDOW_Hunt_Units/FeatureServer/0',{def:true,kind:'Hunt Unit',note:'Deer, elk, pronghorn, sheep and lion all use these units',lbl:p=>p.display_name,sub:p=>p.is_open==='false'?'Closed to hunting':'',link:'https://www.ndow.org/hunt/'}),
+ ...[['deer','Deer',['DB','DA','DH'],1],['elk','Elk',['EB','EA','ES','EH']],['ant','Pronghorn',['PB','PD']],['moose','Moose',['MB','MC']],['sheep','Bighorn sheep',['DS','RS']],['goat','Mountain goat',['GO']],['bison','Bison',['BI']],['bear','Black bear',['BR']],['lion','Cougar',['CG']],['turkey','Turkey',['TK','TU']]].map(([sp,nm,ut,d])=>
+   H('UT',sp,sp,'https://dwrmapserv.utah.gov/dwrarcgis/rest/services/hunt/Boundaries_and_Tables_for_HuntP/FeatureServer/0',{ut,def:!!d,kind:nm+' unit',label:nm,many:true,lbl:p=>p.Boundary_Name,sub:()=>'',link:'https://wildlife.utah.gov/hunting/maps.html'})),
+ H('UT','all','all','https://dwrmapserv.utah.gov/dwrarcgis/rest/services/hunt/Boundaries_and_Tables_for_HuntP/FeatureServer/0',{kind:'Hunt boundary',label:'All hunt boundaries',note:'Every species at once. Lines overlap a lot.',many:true,noLabels:true,link:'https://wildlife.utah.gov/hunting/maps.html'}),
+ H('OR','wmu','all','https://nrimp.dfw.state.or.us/arcgis/rest/services/ODFW_Admin/WildlifeManagementUnits/MapServer/0',{def:true,jsonp:true,kind:'WMU',note:'Used for all big game',lbl:p=>p.UNIT_NAME,link:'https://myodfw.com/big-game-hunting'}),
  H('WA','gmu','all','https://geodataservices.wdfw.wa.gov/arcgis/rest/services/MapServices/LocatorsWM/MapServer/5',{def:true,kind:'GMU',note:'Used for all big game',link:'https://wdfw.wa.gov/hunting/regulations'}),
  H('WA','deer','deer','https://geodataservices.wdfw.wa.gov/arcgis/rest/services/MapServices/LocatorsWM/MapServer/6',{kind:'Deer Area',label:'Deer areas'}),
  H('WA','elk','elk','https://geodataservices.wdfw.wa.gov/arcgis/rest/services/MapServices/LocatorsWM/MapServer/7',{kind:'Elk Area',label:'Elk areas'})];
-const HUNT_ST=['CO','MT','WY','ID','UT','OR','WA'];
+// Utah keeps all species in one boundary layer; its hunt table says which boundaries each species uses.
+const UT_TABLE='https://dwrmapserv.utah.gov/dwrarcgis/rest/services/hunt/Boundaries_and_Tables/MapServer/1';
+const utLoad=u=>u._ready||(u._ready=new Promise(res=>L.esri.query({url:UT_TABLE}).where(u.ut.map(p=>`HUNT_NUMBER LIKE '${p}%'`).join(' OR ')).fields(['BOUNDARYID','BOUNDARY_NAME']).returnGeometry(false).run((err,fc,raw)=>{
+  if(err){u._ready=null;return res('1=0')}
+  const rows=(raw&&raw.features||[]).map(f=>f.attributes||{});
+  const ids=[...new Set(rows.filter(a=>a.BOUNDARYID!=null&&!/statewide/i.test(a.BOUNDARY_NAME||'')).map(a=>+a.BOUNDARYID))].filter(n=>Number.isFinite(n));
+  u.where=ids.length?'BoundaryID IN ('+ids.join(',')+')':'1=0';res(u.where)})));
+const HUNT_ST=['CA','CO','ID','MT','NV','OR','UT','WA','WY'];
 const PARCELS=[
  {st:'MT',map:'https://gisservice.mt.gov/ArcGIS/rest/services/msdi_cadastral_map_v1/MapServer',layer:1,
   pick:p=>({owner:p.OwnerName,addr:[p.OwnerAddress1,[p.OwnerCity,p.OwnerState,p.OwnerZipCode].filter(Boolean).join(' ')].filter(Boolean).join(', '),acres:p.GISAcres||p.TotalAcres,id:p.PARCELID,src:'Montana Cadastral (MSL)'})},
@@ -225,9 +244,10 @@ const parcelLyr=L.layerGroup(PARCELS.map(p=>L.esri.dynamicMapLayer({url:p.map,la
 const unitLyr=L.layerGroup();
 const uOn=new Set(store.get('unitsOn',UNITS.filter(u=>u.def).map(u=>u.id)));
 const uMade={};
-const uLayer=u=>uMade[u.id]||(uMade[u.id]=L.esri.featureLayer({url:u.url,where:u.where,pane:'units',minZoom:6,simplifyFactor:.4,precision:5,interactive:false,
+const uLayer=u=>uMade[u.id]||(uMade[u.id]=mkU(u));
+const mkU=u=>{const l=L.esri.featureLayer({url:u.url,where:u.ut?'1=0':u.where,useCors:!u.jsonp,pane:'units',minZoom:6,simplifyFactor:.4,precision:5,interactive:false,
   style:()=>({color:SP[u.sp][1],weight:2.2,opacity:.95,fill:false,dashArray:u.sp==='all'?'6 4':null}),
-  onEachFeature:(f,l)=>{if(u.noLabels)return;const t=(u.lbl||genLbl)(f.properties);if(t!=null)l.bindTooltip(esc(t),{permanent:true,direction:'center',className:'ulbl',interactive:false})}}));
+  onEachFeature:(f,l)=>{if(u.noLabels)return;const t=(u.lbl||genLbl)(f.properties);if(t!=null)l.bindTooltip(esc(t),{permanent:true,direction:'center',className:'ulbl',interactive:false})}});if(u.ut)utLoad(u).then(w=>l.setWhere(w));return l};
 const syncUnits=()=>{UNITS.forEach(u=>{const want=uOn.has(u.id);const has=!!uMade[u.id]&&unitLyr.hasLayer(uMade[u.id]);if(want&&!has)unitLyr.addLayer(uLayer(u));if(!want&&has)unitLyr.removeLayer(uMade[u.id])});store.set('unitsOn',[...uOn])};
 syncUnits();
 
@@ -327,7 +347,7 @@ async function identify(ll){
   let us=UNITS.filter(u=>st.includes(u.st)&&uOn.has(u.id));
   if(!us.length)us=UNITS.filter(u=>st.includes(u.st)&&u.def);
   if(!us.length)setRow('rUnit','Not available here','Hunt units are loaded for '+HUNT_ST.join(', ')+' so far.');
-  else Promise.all(us.map(u=>new Promise(res=>L.esri.query({url:u.url}).where(u.where).intersects(ll).returnGeometry(false).run((err,fc)=>res({u,fc:err?{err}:fc}))))).then(rs=>{if(my!==qid)return;
+  else Promise.all(us.map(u=>(u.ut?utLoad(u):Promise.resolve()).then(()=>new Promise(res=>L.esri.query({url:u.url,useCors:!u.jsonp}).where(u.where).intersects(ll).returnGeometry(false).run((err,fc)=>res({u,fc:err?{err}:fc})))))).then(rs=>{if(my!==qid)return;
     const hits=rs.filter(r=>r.fc.features?.length);
     if(!hits.length)return setRow('rUnit',rs.every(r=>r.fc.err)?'Could not reach unit service':'No unit found','');
     const r=$('rUnit');r.querySelector('.v').textContent=hits.length+' match'+(hits.length>1?'es':'');r.querySelectorAll('.s').forEach(n=>n.remove());
