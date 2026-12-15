@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#1b1f1c">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Cairn">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <title>Cairn Hunt Map</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
@@ -743,6 +749,11 @@ input[type=date]{font-size:16px;padding:8px 10px;border-radius:12px;border:1px s
 .sprow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0 8px}
 .chk.sp{padding:8px 12px;min-height:44px}
 .unit{padding:6px 0}.unit .s{margin-left:20px}
+.offpill{position:fixed;z-index:1000;left:max(10px,env(safe-area-inset-left));top:calc(max(10px,env(safe-area-inset-top)) + 58px);background:#ffd23f;color:#1b1f1c;font-weight:600;font-size:14px;padding:5px 11px;border-radius:10px;box-shadow:0 4px 16px #0006;display:none}
+body.offline .offpill{display:block}
+.bar{height:10px;border-radius:5px;background:var(--panel2);overflow:hidden;margin:10px 0 6px}.bar i{display:block;height:100%;background:var(--blaze);width:0}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chips .chk{margin:0;flex:1 1 100px}
+.howto{background:var(--panel2);border-radius:12px;padding:10px 12px;margin:4px 0 8px;font-size:15px}.howto ol{margin:6px 0 0;padding-left:20px}
 .tap{width:16px;height:16px;border-radius:50%;border:3px solid var(--blaze);background:#fff8}
 </style>
 </head>
@@ -758,9 +769,11 @@ input[type=date]{font-size:16px;padding:8px 10px;border-radius:12px;border:1px s
   <button class="fab" id="bLayers" aria-label="Map layers" title="Layers"><svg viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5z"/><path d="m2 13 10 5 10-5"/></svg></button>
   <button class="fab" id="bLocate" aria-label="Show my location" title="My location"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
   <button class="fab" id="bPin" aria-label="Drop a waypoint" title="Drop waypoint"><svg viewBox="0 0 24 24"><path d="M12 22s7-6.3 7-12a7 7 0 0 0-14 0c0 5.7 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg></button>
+  <button class="fab" id="bOff" aria-label="Save maps for no signal" title="Offline maps"><svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></button>
   <button class="fab" id="bPins" aria-label="Saved waypoints" title="Waypoints"><svg viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg></button>
 </div>
 
+<div class="offpill" id="offpill" role="status">No signal · using saved maps</div>
 <div class="toast" id="toast" role="status"></div>
 <div class="zoomhint" id="zh"></div>
 
@@ -969,7 +982,8 @@ const fireDot=L.esri.featureLayer({url:FIRE_NOW_I,pane:'fireNow',where:"Incident
 const fireNow=L.layerGroup([firePer,fireDot]);
 
 // Motorized roads and trails: Forest Service Motor Vehicle Use Maps (MVUM) and BLM designated routes.
-// Drawn as fixed 256px map tiles (plain GET URLs) so they cache offline like any other tile layer.
+// Forest Service routes are drawn as fixed 256px map tiles (plain GET URLs) so they cache offline like any other tile layer.
+// BLM routes are drawn as lines in the browser (their color rules make export URLs too long); saved areas keep their shapes for offline.
 const MVUM='https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_MVUM_02/MapServer';
 const BLM_RT='https://gis.blm.gov/arcgis/rest/services/transportation/BLM_Natl_GTLF_Public_Display/MapServer';
 const ACC=[['all','#1f5fd6','Open to all vehicles'],['hwy','#8e24aa','Highway-legal vehicles only'],['atv','#ef6c00','ATV / UTV (50" or less)'],['moto','#e91e63','Motorcycles only'],['spec','#00897b','Special or limited rules']];
@@ -980,23 +994,25 @@ const uv=(field,map,trail,def)=>({type:'uniqueValue',field1:field,defaultSymbol:
   uniqueValueInfos:Object.entries(map).flatMap(([k,vals])=>vals.map(v=>({value:v,symbol:sls(accCol(k),2,trail)})))});
 const halo=(id,src,where)=>({id,source:{type:'mapLayer',mapLayerId:src},...(where?{definitionExpression:where}:{}),
   drawingInfo:{renderer:{type:'simple',symbol:{type:'esriSLS',style:'esriSLSSolid',color:[255,255,255,210],width:4}}}});
-const dl=(id,src,renderer,where)=>({id,source:{type:'mapLayer',mapLayerId:src},...(where?{definitionExpression:where}:{}),drawingInfo:{renderer}});
+const dynL=(id,src,renderer,where)=>({id,source:{type:'mapLayer',mapLayerId:src},...(where?{definitionExpression:where}:{}),drawingInfo:{renderer}});
 // MVUM "symbol" codes: 1-4 roads, 5-10 and 16-17 trails, 11-12 special designation (odd = yearlong, even = seasonal)
 const FS_SYM={all:['1','2','5','6'],hwy:['3','4'],atv:['7','8','16','17'],moto:['9','10'],spec:['11','12']};
-const FS_DYN=[dl(1,1,uv('symbol',FS_SYM,false,'spec')),dl(2,2,uv('symbol',FS_SYM,true,'spec')),halo(101,1),halo(102,2)];
+const FS_DYN=[dynL(1,1,uv('symbol',FS_SYM,false,'spec')),dynL(2,2,uv('symbol',FS_SYM,true,'spec')),halo(101,1),halo(102,2)];
 const BLM_MODE={all:['ALL_MOTO_VEH','TECH_VEH_SHARED','TECH_VEH_SHARED ','TECH_HI_CLEAR_VEH_ONLY'],hwy:['STRT_LGL_VEH'],
   atv:['MTC_ATV_UTV_ONLY','MTC_ATV_UTV_SHARED','MTC_ATV_ONLY','MTC_ATV_SHARED'],moto:['MTC_ONLY','MTC_SHARED','TECH_MTC_ONLY']};
 const BLM_WHERE="PLAN_ALLOW_MODE_TRNSPRT IS NULL OR PLAN_ALLOW_MODE_TRNSPRT NOT IN ('NON_MOTO_SHARED','BIKE_ONLY')";
-const BLM_DYN=[...[0,1].map(l=>dl(l,l,uv('PLAN_ALLOW_MODE_TRNSPRT',BLM_MODE,false,'spec'),BLM_WHERE)),...[2,3].map(l=>dl(l,l,uv('PLAN_ALLOW_MODE_TRNSPRT',BLM_MODE,true,'spec'),BLM_WHERE)),
-  ...[0,1,2,3].map(l=>halo(100+l,l,BLM_WHERE))];
 const R=20037508.342789244;
 const ExportTiles=L.TileLayer.extend({getTileUrl(c){const s=2*R/Math.pow(2,c.z),x0=-R+c.x*s,y1=R-c.y*s,hd=L.Browser.retina?2:1;
   return this._url+'/export?'+new URLSearchParams({bbox:[x0,y1-s,x0+s,y1].map(n=>n.toFixed(2)).join(','),bboxSR:3857,imageSR:3857,size:256*hd+','+256*hd,dpi:96*hd,
     format:'png32',transparent:true,dynamicLayers:this.options.dyn,f:'image'})}});
-const roadOpt={pane:'roads',minZoom:10,maxZoom:19,tileSize:256,detectRetina:false};
+const roadOpt={pane:'roads',minZoom:10,maxNativeZoom:17,maxZoom:19,tileSize:256,detectRetina:false};
 map.createPane('roads');map.getPane('roads').style.zIndex=445;
-const roads=L.layerGroup([new ExportTiles(MVUM,{...roadOpt,dyn:JSON.stringify(FS_DYN),attribution:'USFS Motor Vehicle Use Maps'}),
-  new ExportTiles(BLM_RT,{...roadOpt,dyn:JSON.stringify(BLM_DYN),attribution:'BLM Ground Transportation'})]);
+const fsTiles=new ExportTiles(MVUM,{...roadOpt,dyn:JSON.stringify(FS_DYN),attribution:'USFS Motor Vehicle Use Maps'});
+const roadCanvas=L.canvas({pane:'roads',tolerance:0});
+const blmStyle=f=>({color:accCol(blmKey(f.properties.PLAN_ALLOW_MODE_TRNSPRT)),weight:3,opacity:.95,dashArray:/Trail/i.test(f.properties.PLAN_ASSET_CLASS||'')?'7 5':null});
+const blmLines=L.layerGroup([0,1,2,3].map(l=>L.esri.featureLayer({url:BLM_RT+'/'+l,where:BLM_WHERE,fields:['OBJECTID','PLAN_ALLOW_MODE_TRNSPRT','PLAN_ASSET_CLASS'],
+  pane:'roads',renderer:roadCanvas,minZoom:11,simplifyFactor:.5,precision:5,interactive:false,style:blmStyle,attribution:l?'':'BLM Ground Transportation'})));
+const roads=L.layerGroup([fsTiles,blmLines]);
 // Is a "MM/DD-MM/DD[,MM/DD-MM/DD]" window open today?
 const openNow=s=>{const d=new Date(),t=(d.getMonth()+1)*100+d.getDate();const rs=String(s||'').match(/\d{1,2}\/\d{1,2}\s*-\s*\d{1,2}\/\d{1,2}/g);if(!rs)return null;
   return rs.some(r=>{const[a,b]=r.split('-').map(x=>{const[m,dd]=x.trim().split('/');return +m*100+ +dd});return a<=b?t>=a&&t<=b:t>=a||t<=b})};
@@ -1024,6 +1040,8 @@ const routesNear=ll=>{const m=14*40075016*Math.cos(ll.lat*Math.PI/180)/Math.pow(
   const nq=(url,fmt,where)=>new Promise(res=>L.esri.query({url}).where(where||'1=1').nearby(ll,m).returnGeometry(false).limit(3).run((err,fc)=>res(err?{err}:{html:(fc.features||[]).map(f=>fmt(f.properties))})));
   return Promise.all([nq(MVUM+'/1',fsRoute),nq(MVUM+'/2',fsRoute),...[0,1,2,3].map(l=>nq(BLM_RT+'/'+l,blmRoute,BLM_WHERE))])};
 
+// Route shapes saved with an offline area, for tap info with no signal
+const ROUTE_SRC=[{k:'fs1',url:MVUM+'/1',fmt:fsRoute},{k:'fs2',url:MVUM+'/2',fmt:fsRoute},...[0,1,2,3].map(l=>({k:'blm'+l,url:BLM_RT+'/'+l,where:BLM_WHERE,fmt:blmRoute}))];
 const OVER={land,parcels:parcelLyr,units:unitLyr,roads,radar,fireNow,fireHist};
 const on=Object.assign({land:true,parcels:true,units:true,roads:true,radar:false,fireNow:true,fireHist:false},store.get('layers',{}));
 for(const k in OVER)if(on[k])OVER[k].addTo(map);
@@ -1032,7 +1050,7 @@ const lowz=()=>{map.getContainer().classList.toggle('lowz',map.getZoom()<8);
   const z=map.getZoom(),h=[];
   if(on.parcels&&z<13)h.push('Zoom in to see property lines');
   if(on.units&&z<6)h.push('Zoom in to see hunt units');
-  if(on.roads&&z<10)h.push('Zoom in to see motorized roads and trails');
+  if(on.roads&&z<11)h.push('Zoom in to see motorized roads and trails');
   if(on.fireHist&&z<8)h.push('Zoom in to see past burns');
   $('zh').textContent=h.join(' · ');$('zh').style.display=h.length?'block':'none';
   store.set('view',{c:[map.getCenter().lat,map.getCenter().lng],z})};
@@ -1040,8 +1058,9 @@ map.on('zoomend moveend',lowz);lowz();
 
 // ---------- sheet ----------
 let sheetMode='';
-const openSheet=(mode,title,html)=>{sheetMode=mode;$('shT').textContent=title;$('shB').innerHTML=html;$('sheet').classList.add('open')};
-const closeSheet=()=>{sheetMode='';$('sheet').classList.remove('open');hl.clearLayers();tapMk.remove()};
+const areaLyr=L.layerGroup().addTo(map); // outlines of saved areas, shown while the offline sheet is open
+const openSheet=(mode,title,html)=>{sheetMode=mode;areaLyr.clearLayers();$('shT').textContent=title;$('shB').innerHTML=html;$('sheet').classList.add('open')};
+const closeSheet=()=>{sheetMode='';areaLyr.clearLayers();$('sheet').classList.remove('open');hl.clearLayers();tapMk.remove()};
 $('shX').onclick=closeSheet;
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet()});
 
@@ -1064,6 +1083,7 @@ async function identify(ll){
   $('idPin').onclick=()=>addPin(ll);
   $('idWx').onclick=()=>weather(ll);
   $('idCopy').onclick=()=>navigator.clipboard.writeText(fmt(ll)).then(()=>toast('Copied'),()=>toast(fmt(ll)));
+  if(offline)return identifyOffline(ll,my,st);
   // land manager
   q(SMA_DYN+'/1',ll).then(fc=>{if(my!==qid)return;
     if(fc.err)return setRow('rLand','Could not reach BLM service','Try again in a moment.');
@@ -1099,10 +1119,10 @@ async function identify(ll){
     const hits=rs.filter(r=>r.fc.features?.length);
     if(!hits.length)return setRow('rUnit',rs.every(r=>r.fc.err)?'Could not reach unit service':'No unit found','');
     const r=$('rUnit');r.querySelector('.v').textContent=hits.length+' match'+(hits.length>1?'es':'');r.querySelectorAll('.s').forEach(n=>n.remove());
-    r.insertAdjacentHTML('beforeend',hits.flatMap(h=>(h.u.many?h.fc.features.slice(0,6):[h.fc.features[0]]).map(f=>{const p=f.properties,u=h.u,lk=safeUrl((u.linkOf&&u.linkOf(p))||u.link);
-      const sub=(u.sub||genSub)(p);
-      return `<div class="unit"><span class="sw" style="background:${SP[u.sp][1]}"></span><b>${esc(STATES[u.st].name+' '+u.kind+' '+((u.lbl||genLbl)(p)??''))}</b>${sub?'<div class="s">'+esc(sub)+'</div>':''}${lk?`<div class="s"><a href="${esc(lk)}" target="_blank" rel="noopener">Regulations</a></div>`:''}</div>`})).join(''))});
+    r.insertAdjacentHTML('beforeend',hits.flatMap(h=>(h.u.many?h.fc.features.slice(0,6):[h.fc.features[0]]).map(f=>unitHtml(h.u,f.properties))).join(''))});
 }
+const unitHtml=(u,p)=>{const lk=safeUrl((u.linkOf&&u.linkOf(p))||u.link),sub=(u.sub||genSub)(p);
+  return `<div class="unit"><span class="sw" style="background:${SP[u.sp][1]}"></span><b>${esc(STATES[u.st].name+' '+u.kind+' '+((u.lbl||genLbl)(p)??''))}</b>${sub?'<div class="s">'+esc(sub)+'</div>':''}${lk?`<div class="s"><a href="${esc(lk)}" target="_blank" rel="noopener">Regulations</a></div>`:''}</div>`};
 
 // ---------- weather ----------
 const ymd=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -1183,7 +1203,7 @@ $('bLayers').onclick=()=>{
    <div class="seg" style="grid-template-columns:repeat(4,minmax(0,1fr))">${[[5,'5 yrs'],[10,'10 yrs'],[20,'20 yrs'],[999,'All']].map(b=>`<button data-y="${b[0]}" aria-pressed="${b[0]===histYears}">${b[1]}</button>`).join('')}</div>
    <div class="legend">${AGE.map(a=>`<span><span class="sw" style="background:${a[1]}"></span>${a[2]}</span>`).join('')}</div>
    <p class="note">Always confirm boundaries and regulations with the state agency before you hunt. Data comes from BLM, the US Forest Service, USGS, Esri, NIFC, the National Weather Service, Open-Meteo, Iowa Environmental Mesonet and state wildlife and GIS agencies.</p>`);
-  $('shB').querySelectorAll('[data-k]').forEach(i=>i.onchange=()=>{const k=i.dataset.k;on[k]=i.checked;i.checked?OVER[k].addTo(map):map.removeLayer(OVER[k]);store.set('layers',on);lowz()});
+  $('shB').querySelectorAll('[data-k]').forEach(i=>i.onchange=()=>{const k=i.dataset.k;on[k]=i.checked;i.checked?OVER[k].addTo(map):map.removeLayer(OVER[k]);store.set('layers',on);syncOff();lowz()});
   const drawSp=()=>{
     $('stList').innerHTML=HUNT_ST.map(k=>{const us=UNITS.filter(u=>u.st===k),n=us.filter(u=>uOn.has(u.id)).length,open=k===huntSt;
       return `<button class="strow" data-s="${k}" aria-expanded="${open}"><span>${esc(STATES[k].name)}</span>${n?'<i>'+n+' on</i>':''}<span class="chev">${open?'▴':'▾'}</span></button>`+
@@ -1194,10 +1214,10 @@ $('bLayers').onclick=()=>{
     if(!huntSt)return;
     const us=UNITS.filter(u=>u.st===huntSt);
     $('spGo').onclick=()=>{const b=STATES[huntSt].bb;map.fitBounds([[b[0],b[1]],[b[2],b[3]]])};
-    $('spNone').onclick=()=>{us.forEach(u=>uOn.delete(u.id));syncUnits();drawSp()};
+    $('spNone').onclick=()=>{us.forEach(u=>uOn.delete(u.id));syncUnits();if(offline)buildOffline();drawSp()};
     $('stList').querySelectorAll('[data-u]').forEach(i=>i.onchange=()=>{i.checked?uOn.add(i.dataset.u):uOn.delete(i.dataset.u);
-      if(i.checked&&!on.units){on.units=true;unitLyr.addTo(map);store.set('layers',on);$('shB').querySelector('[data-k=units]').checked=true}
-      syncUnits();const n=us.filter(u=>uOn.has(u.id)).length,row=$('stList').querySelector(`[data-s="${huntSt}"]`);
+      if(i.checked&&!on.units){on.units=true;unitLyr.addTo(map);store.set('layers',on);syncOff();$('shB').querySelector('[data-k=units]').checked=true}
+      syncUnits();if(offline)buildOffline();const n=us.filter(u=>uOn.has(u.id)).length,row=$('stList').querySelector(`[data-s="${huntSt}"]`);
       row.querySelector('i')?.remove();if(n)row.querySelector('.chev').insertAdjacentHTML('beforebegin','<i>'+n+' on</i>')})};
   drawSp();
   $('shB').querySelectorAll('[data-y]').forEach(b=>b.onclick=()=>{histYears=+b.dataset.y;store.set('histYears',histYears);fireHist.setWhere(histWhere());
@@ -1205,16 +1225,208 @@ $('bLayers').onclick=()=>{
   $('shB').querySelectorAll('[data-b]').forEach(b=>b.onclick=()=>{map.removeLayer(BASE[baseKey]);baseKey=b.dataset.b;BASE[baseKey].addTo(map);store.set('base',baseKey);
     $('shB').querySelectorAll('[data-b]').forEach(x=>x.setAttribute('aria-pressed',x===b))})};
 
+// ---------- offline: save areas for no signal ----------
+// Saved tiles go in the 'cairn-tiles' cache, which the service worker (sw.js) reads first.
+// Saved hunt units, property lines and motorized routes go in 'cairn-areas' as GeoJSON and are drawn when there is no signal.
+const TILE_CACHE='cairn-tiles',AREA_CACHE='cairn-areas',MAX_TILES=15000,Z0=6;
+const canSave='caches' in window&&window.isSecureContext;
+let areas=store.get('areas',[]);
+const lng2x=(lng,z)=>Math.max(0,Math.min(2**z-1,Math.floor((lng+180)/360*2**z)));
+const lat2y=(lat,z)=>{const r=lat*Math.PI/180;return Math.max(0,Math.min(2**z-1,Math.floor((1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*2**z)))};
+const KB={topo:18,sat:30,terrain:22};
+const tileTpls=a=>{const t=[];a.bases.forEach(k=>{const l=BASE[k];if(!l)return;(l.getLayers?l.getLayers():[l]).forEach((x,i)=>t.push({url:x._url,max:x.options.maxNativeZoom??x.options.maxZoom,kb:i?4:KB[k]}))});
+  if(a.land)t.push({url:landLo._url,max:landLo.options.maxZoom,kb:6});
+  if(a.roads)[fsTiles].forEach(l=>t.push({get:c=>l.getTileUrl(c),min:l.options.minZoom,max:l.options.maxNativeZoom,kb:2}));return t};
+// Walk every tile URL of an area (fn), or just count tiles and estimate size (no fn).
+function eachTile(a,fn){let n=0,kb=0;
+  for(const t of tileTpls(a))for(let z=Math.max(Z0,t.min||0);z<=Math.min(a.z,t.max);z++){
+    const x0=lng2x(a.bb[1],z),x1=lng2x(a.bb[3],z),y0=lat2y(a.bb[2],z),y1=lat2y(a.bb[0],z),c=(x1-x0+1)*(y1-y0+1);
+    n+=c;kb+=c*t.kb;if(fn)for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)fn(t.get?t.get({z,x,y}):L.Util.template(t.url,{z,x,y}))}
+  return {n,kb}}
+const bbHit=(a,b)=>!(a[0]>b[2]||a[2]<b[0]||a[1]>b[3]||a[3]<b[1]);
+const areaKey=(id,k)=>new URL('offline-area/'+id+'/'+k+'.json',document.baseURI).href;
+const fmtMB=b=>b>=1e9?(b/1e9).toFixed(1)+' GB':Math.max(1,Math.round(b/1e6))+' MB';
+let dz=store.get('dlZoom',15),dBases=store.get('dlBases',null);
+function planArea(){const b=map.getBounds(),bb=[Math.max(-85,b.getSouth()),Math.max(-180,b.getWest()),Math.min(85,b.getNorth()),Math.min(180,b.getEast())];
+  const st=Object.keys(STATES).filter(k=>bbHit(STATES[k].bb,bb)),unitIds=[];
+  st.forEach(k=>{let us=UNITS.filter(u=>u.st===k&&uOn.has(u.id));if(!us.length)us=UNITS.filter(u=>u.st===k&&u.def);unitIds.push(...us.map(u=>u.id))});
+  return {bb,z:dz,bases:(dBases||[baseKey]).filter(k=>BASE[k]),land:true,roads:!!on.roads,unitIds,parcels:PARCELS.filter(p=>st.includes(p.st)).map(p=>p.st)}}
+
+// Ask a map service for every feature in the area (paged), as GeoJSON.
+const qArea=(url,where,bb,jsonp,max)=>new Promise(res=>{const all=[];let partial=false;
+  const page=off=>{const qq=L.esri.query({url,useCors:!jsonp}).where(where||'1=1').intersects(L.latLngBounds([bb[0],bb[1]],[bb[2],bb[3]])).precision(6);
+    qq.params.maxAllowableOffset=0.00003;if(off)qq.offset(off);
+    qq.run((err,fc,raw)=>{if(err||!fc){if(!off)return res(null);partial=true;return res({type:'FeatureCollection',features:all,partial})}
+      all.push(...fc.features);
+      if(raw&&raw.exceededTransferLimit&&fc.features.length){if(all.length<max)return page(all.length);partial=true}
+      res({type:'FeatureCollection',features:all,partial})})};
+  page(0)});
+const putJson=(c,k,o)=>c.put(k,new Response(JSON.stringify(o),{headers:{'Content-Type':'application/json'}}));
+
+let dl=null;
+async function saveArea(a){
+  if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+  a.id=Date.now().toString(36);
+  const urls=[];eachTile(a,u=>urls.push(u));
+  dl={a,cancel:false,done:0,total:urls.length,fail:0,bytes:0,stage:'Saving map tiles'};dlPaint();
+  const cache=await caches.open(TILE_CACHE);let i=0;
+  const get=async u=>{let r;try{r=await fetch(u,{mode:'cors',credentials:'omit'})}catch(e){r=await fetch(u,{mode:'no-cors'})}
+    if(!(r.ok||r.type==='opaque'))throw new Error(r.status);
+    if(r.type!=='opaque')dl.bytes+=(await r.clone().blob()).size;
+    await cache.put(u,r)};
+  const worker=async()=>{while(i<urls.length&&!dl.cancel){const u=urls[i++];
+    try{if(!(await cache.match(u,{ignoreVary:true})))await get(u).catch(()=>get(u))}catch(e){dl.fail++}
+    dl.done++;if(dl.done%10===0||dl.done===dl.total)dlPaint()}};
+  await Promise.all(Array.from({length:6},worker));
+  // hunt units and property lines for the area
+  const ac=await caches.open(AREA_CACHE);a.partial=[];
+  if(!dl.cancel){dl.stage='Saving hunt units, property lines and routes';dl.done=0;dl.total=a.unitIds.length+a.parcels.length+(a.roads?ROUTE_SRC.length:0);dlPaint();
+    const okU=[],okP=[],okR=[];
+    for(const id of a.unitIds){if(dl.cancel)break;const u=UNITS.find(x=>x.id===id);
+      if(u.ut)await utLoad(u);
+      const fc=await qArea(u.url,u.where,a.bb,u.jsonp,4000);
+      if(fc){if(u.ut)fc.features=fc.features.filter(f=>utKeep(u,f.properties));await putJson(ac,areaKey(a.id,'u-'+id),fc);okU.push(id)}else dl.fail++;
+      dl.done++;dlPaint()}
+    for(const st of a.parcels){if(dl.cancel)break;const p=PARCELS.find(x=>x.st===st);
+      const fc=await qArea(p.map+'/'+p.layer,'1=1',a.bb,false,6000);
+      if(fc){await putJson(ac,areaKey(a.id,'p-'+st),fc);okP.push(st);if(fc.partial)a.partial.push(STATES[st].name)}else dl.fail++;
+      dl.done++;dlPaint()}
+    if(a.roads)for(const r of ROUTE_SRC){if(dl.cancel)break;
+      const fc=await qArea(r.url,r.where,a.bb,false,5000);
+      if(fc){await putJson(ac,areaKey(a.id,'r-'+r.k),fc);okR.push(r.k)}else dl.fail++;
+      dl.done++;dlPaint()}
+    a.unitIds=okU;a.parcels=okP;a.routes=okR}
+  else{a.unitIds=[];a.parcels=[];a.routes=[]}
+  a.tiles=urls.length;a.bytes=dl.bytes;a.fails=dl.fail;a.stopped=dl.cancel;a.t=Date.now();
+  areas.push(a);store.set('areas',areas);savedP=null;
+  const msg=dl.cancel?'Stopped. Kept what was saved so far.':(dl.fail?`Saved, but ${dl.fail} pieces failed. Try saving again with better signal.`:'Area saved. It will work with no signal.');
+  dl=null;toast(msg);if(sheetMode==='offline')offSheet();if(offline)setNet()}
+
+async function delArea(id){const a=areas.find(x=>x.id===id);if(!a)return;
+  areas=areas.filter(x=>x.id!==id);store.set('areas',areas);savedP=null;
+  if(canSave){const keepU=new Set();areas.forEach(o=>eachTile(o,u=>keepU.add(u)));
+    const c=await caches.open(TILE_CACHE),gone=[];eachTile(a,u=>{if(!keepU.has(u))gone.push(u)});
+    for(let i=0;i<gone.length;i+=100)await Promise.all(gone.slice(i,i+100).map(u=>c.delete(u,{ignoreVary:true})));
+    const ac=await caches.open(AREA_CACHE);for(const r of await ac.keys())if(r.url.includes('/offline-area/'+id+'/'))await ac.delete(r)}
+  if(offline)setNet();if(sheetMode==='offline')offSheet()}
+
+// Saved hunt units and property lines, read back for drawing and for tap-to-identify with no signal
+let savedP=null;
+const loadSaved=()=>savedP||(savedP=(async()=>{const out=[];if(!canSave)return out;const ac=await caches.open(AREA_CACHE);
+  for(const a of areas){const e={a,units:[],parcels:[],routes:[]};
+    for(const k of a.routes||[]){const r=await ac.match(areaKey(a.id,'r-'+k)),src=ROUTE_SRC.find(x=>x.k===k);if(r&&src)e.routes.push({k,fmt:src.fmt,fc:await r.json()})}
+    for(const id of a.unitIds||[]){const r=await ac.match(areaKey(a.id,'u-'+id)),u=UNITS.find(x=>x.id===id);if(r&&u)e.units.push({u,fc:await r.json()})}
+    for(const st of a.parcels||[]){const r=await ac.match(areaKey(a.id,'p-'+st)),p=PARCELS.find(x=>x.st===st);if(r&&p)e.parcels.push({p,fc:await r.json()})}
+    out.push(e)}
+  return out})());
+map.createPane('parcelOff');map.getPane('parcelOff').style.zIndex=421;map.getPane('parcelOff').style.pointerEvents='none';
+const offUnits=L.layerGroup(),offParcels=L.layerGroup(),offRoutes=L.layerGroup(),parcelCanvas=L.canvas({pane:'parcelOff'});
+async function buildOffline(){const s=await loadSaved(),seen=new Set();offUnits.clearLayers();offParcels.clearLayers();offRoutes.clearLayers();
+  s.forEach(e=>e.routes.forEach(({k,fc})=>{if(k.startsWith('blm'))offRoutes.addLayer(L.geoJSON(fc,{renderer:roadCanvas,interactive:false,style:blmStyle}))}));
+  s.forEach(e=>{
+    e.units.forEach(({u,fc})=>{if(!uOn.has(u.id)&&!(u.def&&!UNITS.some(x=>x.st===u.st&&uOn.has(x.id))))return;
+      const fs=fc.features.filter(f=>{const k=u.id+':'+(f.id??JSON.stringify(f.properties));if(seen.has(k))return false;seen.add(k);return true});
+      offUnits.addLayer(L.geoJSON({type:'FeatureCollection',features:fs},{pane:'units',interactive:false,
+        style:{color:SP[u.sp][1],weight:2.2,opacity:.95,fill:false,dashArray:u.sp==='all'?'6 4':null},
+        onEachFeature:(f,l)=>{if(u.noLabels)return;const t=(u.lbl||genLbl)(f.properties);if(t!=null)l.bindTooltip(esc(t),{permanent:true,direction:'center',className:'ulbl',interactive:false})}}))});
+    e.parcels.forEach(({fc})=>offParcels.addLayer(L.geoJSON(fc,{renderer:parcelCanvas,interactive:false,style:{color:'#ff3b30',weight:1.3,opacity:.9,fill:false}})))})}
+const syncOff=()=>{if(offline&&on.roads){offRoutes.addTo(map);roads.removeLayer(blmLines)}else{offRoutes.remove();roads.addLayer(blmLines)}if(offline&&on.units)offUnits.addTo(map);else offUnits.remove();if(offline&&on.parcels)offParcels.addTo(map);else offParcels.remove()};
+map.on('zoomend',()=>{map.getPane('parcelOff').style.display=map.getZoom()<13?'none':''});map.fire('zoomend');
+
+// Signal on/off. With no signal, public land past zoom 14 is drawn from the saved zoom 14 tiles.
+let offline=false;
+const landOver=L.tileLayer(SMA_TILES+'/tile/{z}/{y}/{x}',{pane:'land',opacity:.55,minZoom:15,maxNativeZoom:14,maxZoom:19});
+async function setNet(){offline=!navigator.onLine;document.body.classList.toggle('offline',offline);
+  if(offline){land.removeLayer(landHi);land.addLayer(landOver);await buildOffline()}else{land.removeLayer(landOver);land.addLayer(landHi)}
+  syncOff()}
+addEventListener('online',setNet);addEventListener('offline',setNet);setNet();
+
+// Tap with no signal: answer from what was saved
+const inRing=(pt,r)=>{let c=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const xi=r[i][0],yi=r[i][1],xj=r[j][0],yj=r[j][1];if((yi>pt[1])!==(yj>pt[1])&&pt[0]<(xj-xi)*(pt[1]-yi)/(yj-yi)+xi)c=!c}return c};
+const inPoly=(pt,g)=>{if(!g)return false;const ps=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];return ps.some(p=>inRing(pt,p[0])&&!p.slice(1).some(h=>inRing(pt,h)))};
+async function identifyOffline(ll,my,st){
+  setRow('rLand','No signal right now','Read the map colors. The legend is under Layers.');
+  setRow('rFire','Needs signal','');
+  const s=await loadSaved();if(my!==qid)return;
+  const pt=[ll.lng,ll.lat],mine=s.filter(e=>ll.lat>=e.a.bb[0]&&ll.lat<=e.a.bb[2]&&ll.lng>=e.a.bb[1]&&ll.lng<=e.a.bb[3]);
+  const hint='Save this area for offline (download button) while you have signal.';
+  if(on.roads){const rh=[],tp=map.latLngToLayerPoint(ll),seenR=new Set();
+    mine.forEach(e=>e.routes.forEach(({fmt,fc})=>fc.features.forEach(f=>{const g=f.geometry;if(!g)return;
+      const k=JSON.stringify(f.properties);if(seenR.has(k))return;
+      const ls=g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:[];
+      if(ls.some(l=>l.some((c,i)=>i&&L.LineUtil.pointToSegmentDistance(tp,map.latLngToLayerPoint([l[i-1][1],l[i-1][0]]),map.latLngToLayerPoint([c[1],c[0]]))<=14))){seenR.add(k);rh.push(fmt(f.properties))}})));
+    if(rh.length){const r=$('rRoad');r.querySelector('.v').textContent=rh.length+' route'+(rh.length>1?'s':'')+' here';r.querySelectorAll('.s,.unit').forEach(n=>n.remove());
+      r.insertAdjacentHTML('beforeend',rh.slice(0,4).join('')+'<p class="note">From your saved area. Check posted closures.</p>')}
+    else setRow('rRoad',mine.some(e=>e.routes.length)?'No designated route here':'Not in a saved area',mine.some(e=>e.routes.length)?'Tap right on a colored line.':hint)}
+  let own=null;
+  for(const e of mine){for(const {p,fc} of e.parcels){const f=fc.features.find(f=>inPoly(pt,f.geometry));if(f){own={p,f};break}}if(own)break}
+  if(own){const d=own.p.pick(own.f.properties);hl.addData(own.f);
+    setRow('rOwn',esc(d.owner||'Owner not listed'),[d.addr,d.acres?Number(d.acres).toFixed(1)+' acres':'',d.id?'Parcel '+d.id:'',d.src,'From your saved area'].filter(Boolean).map(esc).join('<br>'))}
+  else setRow('rOwn',PARCELS.some(p=>st.includes(p.st))?(mine.length?'No parcel saved here':'Not in a saved area'):'Not available here',mine.length?'':hint);
+  const hits=[],seen=new Set();
+  mine.forEach(e=>e.units.forEach(({u,fc})=>fc.features.forEach(f=>{const k=u.id+':'+(f.id??JSON.stringify(f.properties));if(!seen.has(k)&&inPoly(pt,f.geometry)){seen.add(k);hits.push(unitHtml(u,f.properties))}})));
+  if(!hits.length)return setRow('rUnit',mine.length?'No saved unit here':'Not in a saved area',mine.length?'':hint);
+  const r=$('rUnit');r.querySelector('.v').textContent=hits.length+' match'+(hits.length>1?'es':'');r.querySelectorAll('.s').forEach(n=>n.remove());
+  r.insertAdjacentHTML('beforeend',hits.slice(0,10).join(''))}
+
+// Install help and the offline sheet
+const isIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const installed=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+let instEvt=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();instEvt=e});
+function dlPaint(){const b=$('dlProg');if(!b)return;
+  if(!dl){b.innerHTML='';return}
+  const pc=dl.total?Math.round(dl.done/dl.total*100):0;
+  b.innerHTML=`<div class="bar"><i style="width:${pc}%"></i></div><div class="s">${esc(dl.stage)}: ${dl.done.toLocaleString()} of ${dl.total.toLocaleString()}${dl.fail?' · '+dl.fail+' failed':''}</div><div class="btns"><button class="btn" id="dlStop">Stop</button></div>`;
+  $('dlStop').onclick=()=>{dl&&(dl.cancel=true)}}
+function offSheet(){
+  const how=installed()?'':(isIOS?`<div class="howto"><b>First, put Cairn on your home screen.</b> Saved maps live inside the home screen app, so save areas from there.<ol><li>Tap the Share button in Safari.</li><li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open Cairn from the new icon and come back here.</li></ol></div>`
+    :`<div class="howto"><b>First, install Cairn on this phone.</b> ${instEvt?'Tap <b>Install app</b> below.':'In Chrome, tap the ⋮ menu, then <b>Install app</b> (or <b>Add to Home screen</b>).'} Then open it from the new icon and save areas there.${instEvt?'<div class="btns"><button class="btn p" id="dlInst">Install app</button></div>':''}</div>`);
+  if(!canSave){openSheet('offline','Offline maps',how+'<p class="s">Saving maps needs Cairn opened from its web address (https), not from a saved file.</p>');return}
+  const p=planArea(),est=eachTile(p),big=est.n>MAX_TILES;
+  const ch=(k,t)=>`<label class="chk"><input type="checkbox" data-ob="${k}" ${p.bases.includes(k)?'checked':''}><span>${t}</span></label>`;
+  openSheet('offline','Offline maps',how+
+   `<div class="grp">Save the area on screen</div>
+   <p class="s" style="margin:0 0 8px">Frame the area you will hunt, then save it. You get the base map, public land colors, hunt unit lines${p.parcels.length?', and property lines with owners':''}. GPS works with no signal.</p>
+   <div class="grp">Base maps</div><div class="chips">${ch('topo','Topo')}${ch('sat','Satellite')}${ch('terrain','Terrain')}</div>
+   <div class="grp">Detail when you zoom in</div>
+   <div class="seg">${[[14,'Good'],[15,'Better'],[16,'Best']].map(b=>`<button data-z="${b[0]}" aria-pressed="${b[0]===dz}">${b[1]}</button>`).join('')}</div>
+   <p class="note" id="dlEst">${!p.bases.length?'Pick at least one base map.':big?`This area is too big for that much detail (${est.n.toLocaleString()} map tiles). Zoom in on the map, or pick less detail.`:`About ${est.n.toLocaleString()} map tiles, roughly ${fmtMB(est.kb*1000)}.`}</p>
+   <input type="text" id="dlName" placeholder="Name this area" value="${esc('Area '+(areas.length+1))}" aria-label="Area name">
+   <div class="btns"><button class="btn p" id="dlGo" ${dl||big||!p.bases.length?'disabled':''}>Save this area</button></div>
+   <div id="dlProg"></div>
+   <div class="grp">Saved areas</div>
+   ${areas.length?areas.slice().reverse().map(a=>`<div class="pinrow"><button class="go" data-ga="${esc(a.id)}"><b>${esc(a.name)}</b><div class="s" style="color:var(--dim);font-size:13px">${esc([a.bases.map(k=>({topo:'Topo',sat:'Satellite',terrain:'Terrain'}[k])).join(' + '),{14:'Good',15:'Better',16:'Best'}[a.z]+' detail',a.bytes?fmtMB(a.bytes):'',new Date(a.t).toLocaleDateString()].filter(Boolean).join(' · '))}${a.stopped?' · stopped early':''}${a.fails?' · '+a.fails+' failed':''}${a.partial&&a.partial.length?' · some property lines missing':''}</div></button><button class="btn" data-da="${esc(a.id)}">Delete</button></div>`).join(''):'<p class="s">None yet.</p>'}
+   <p class="note" id="dlStore"></p>
+   <p class="note">Tips: save while you have good signal or Wi-Fi. Tapping the map with no signal shows the hunt unit and owner from your saved areas. Weather, fire and the land agency name need signal.</p>`);
+  dlPaint();
+  areas.forEach(a=>areaLyr.addLayer(L.rectangle([[a.bb[0],a.bb[1]],[a.bb[2],a.bb[3]]],{color:'#ff6a1a',weight:2,dashArray:'6 6',fill:false,interactive:false})));
+  if(navigator.storage&&navigator.storage.estimate)navigator.storage.estimate().then(e=>{const n=$('dlStore');if(n&&e.quota)n.textContent=`Cairn is using ${fmtMB(e.usage||0)} of storage on this phone. Room for about ${fmtMB(e.quota-(e.usage||0))} more.`});
+  $('dlInst')&&($('dlInst').onclick=()=>{instEvt.prompt();instEvt.userChoice.finally(()=>{instEvt=null;offSheet()})});
+  $('shB').querySelectorAll('[data-ob]').forEach(i=>i.onchange=()=>{dBases=[...$('shB').querySelectorAll('[data-ob]:checked')].map(x=>x.dataset.ob);store.set('dlBases',dBases);offSheet()});
+  $('shB').querySelectorAll('[data-z]').forEach(b=>b.onclick=()=>{dz=+b.dataset.z;store.set('dlZoom',dz);offSheet()});
+  $('dlGo').onclick=()=>{if(dl)return;const a=planArea();a.name=$('dlName').value.trim()||'Area '+(areas.length+1);$('dlGo').disabled=true;saveArea(a)};
+  $('shB').querySelectorAll('[data-ga]').forEach(b=>b.onclick=()=>{const a=areas.find(x=>x.id===b.dataset.ga);map.fitBounds([[a.bb[0],a.bb[1]],[a.bb[2],a.bb[3]]])});
+  $('shB').querySelectorAll('[data-da]').forEach(b=>b.onclick=()=>{if(b.dataset.sure){b.disabled=true;b.textContent='Deleting…';delArea(b.dataset.da)}else{b.dataset.sure=1;b.textContent='Tap again to delete'}})}
+$('bOff').onclick=()=>{if(sheetMode==='offline')return closeSheet();offSheet()};
+map.on('moveend',()=>{if(sheetMode==='offline'&&!dl){const p=planArea(),e=eachTile(p),n=$('dlEst'),g=$('dlGo');if(!n)return;const big=e.n>MAX_TILES;
+  n.textContent=!p.bases.length?'Pick at least one base map.':big?`This area is too big for that much detail (${e.n.toLocaleString()} map tiles). Zoom in on the map, or pick less detail.`:`About ${e.n.toLocaleString()} map tiles, roughly ${fmtMB(e.kb*1000)}.`;g.disabled=big||!p.bases.length}});
+if('serviceWorker' in navigator&&canSave)navigator.serviceWorker.register('sw.js').catch(()=>{});
+
 // ---------- GPS ----------
 let locOn=false,meMk,meAcc,first=true;
+const startGps=()=>map.locate({watch:true,setView:false,enableHighAccuracy:true,timeout:60000,maximumAge:10000});
 $('bLocate').onclick=()=>{locOn=!locOn;$('bLocate').classList.toggle('on',locOn);
-  if(locOn){map.locate({watch:true,setView:false,enableHighAccuracy:true});toast('Finding you…');first=true}else{map.stopLocate();meMk&&meMk.remove();meAcc&&meAcc.remove()}};
+  if(locOn){startGps();toast(offline?'Finding you by GPS. With no signal the first fix can take a minute.':'Finding you…');first=true}else{map.stopLocate();meMk&&meMk.remove();meAcc&&meAcc.remove()}};
 map.on('locationfound',e=>{
   if(!meMk){meMk=L.marker(e.latlng,{icon:L.divIcon({className:'',html:'<div class="me"></div>',iconSize:[18,18]}),interactive:false});meAcc=L.circle(e.latlng,{radius:e.accuracy,color:'#2d8cff',weight:1,fillOpacity:.08,interactive:false})}
   meMk.setLatLng(e.latlng).addTo(map);meAcc.setLatLng(e.latlng).setRadius(e.accuracy).addTo(map);
   if(first){first=false;map.setView(e.latlng,Math.max(map.getZoom(),14))}
   $('where').textContent=fmt(e.latlng)+' ±'+Math.round(e.accuracy*3.281)+' ft'});
-map.on('locationerror',()=>{locOn=false;$('bLocate').classList.remove('on');toast('Location is off or blocked for this page')});
+map.on('locationerror',e=>{
+  if(e.code===1||!navigator.geolocation){locOn=false;$('bLocate').classList.remove('on');meMk&&meMk.remove();meAcc&&meAcc.remove();return toast('Location is off or blocked for Cairn. Turn it on in your phone settings.')}
+  if(!locOn)return;
+  if(!meMk||!map.hasLayer(meMk))toast('Still looking for GPS. Open sky helps.');
+  map.stopLocate();setTimeout(()=>locOn&&startGps(),1000)});
 }
 </script>
 </body>
