@@ -720,6 +720,7 @@ button{font:inherit;color:inherit}
 .seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
 .seg button{border:0;border-radius:12px;background:var(--panel2);min-height:44px;cursor:pointer;font-weight:600}
 .seg button[aria-pressed=true]{background:var(--ink);color:#1b1f1c}
+.ok{color:#2e7d32}.no{color:#c62828}
 .legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;font-size:14px;margin:4px 0 8px}
 input[type=text]{width:100%;font-size:16px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:#111412;color:var(--ink)}
 .note{color:var(--dim);font-size:13px;margin-top:10px}
@@ -980,14 +981,76 @@ const fireDot=L.esri.featureLayer({url:FIRE_NOW_I,pane:'fireNow',where:"Incident
     $('fiHere').onclick=()=>identify(e.latlng)})});
 const fireNow=L.layerGroup([firePer,fireDot]);
 
-const OVER={land,parcels:parcelLyr,units:unitLyr,radar,fireNow,fireHist};
-const on=Object.assign({land:true,parcels:true,units:true,radar:false,fireNow:true,fireHist:false},store.get('layers',{}));
+// Motorized roads and trails: Forest Service Motor Vehicle Use Maps (MVUM) and BLM designated routes.
+// Forest Service routes are drawn as fixed 256px map tiles (plain GET URLs) so they cache offline like any other tile layer.
+// BLM routes are drawn as lines in the browser (their color rules make export URLs too long); saved areas keep their shapes for offline.
+const MVUM='https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_MVUM_02/MapServer';
+const BLM_RT='https://gis.blm.gov/arcgis/rest/services/transportation/BLM_Natl_GTLF_Public_Display/MapServer';
+const ACC=[['all','#1f5fd6','Open to all vehicles'],['hwy','#8e24aa','Highway-legal vehicles only'],['atv','#ef6c00','ATV / UTV (50" or less)'],['moto','#e91e63','Motorcycles only'],['spec','#00897b','Special or limited rules']];
+const accCol=k=>ACC.find(a=>a[0]===k)[1];
+const rgb=(h,a=255)=>[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16),a];
+const sls=(col,w,trail)=>({type:'esriSLS',style:trail?'esriSLSDash':'esriSLSSolid',color:rgb(col),width:w});
+const uv=(field,map,trail,def)=>({type:'uniqueValue',field1:field,defaultSymbol:def?sls(accCol(def),2,trail):null,
+  uniqueValueInfos:Object.entries(map).flatMap(([k,vals])=>vals.map(v=>({value:v,symbol:sls(accCol(k),2,trail)})))});
+const halo=(id,src,where)=>({id,source:{type:'mapLayer',mapLayerId:src},...(where?{definitionExpression:where}:{}),
+  drawingInfo:{renderer:{type:'simple',symbol:{type:'esriSLS',style:'esriSLSSolid',color:[255,255,255,210],width:4}}}});
+const dynL=(id,src,renderer,where)=>({id,source:{type:'mapLayer',mapLayerId:src},...(where?{definitionExpression:where}:{}),drawingInfo:{renderer}});
+// MVUM "symbol" codes: 1-4 roads, 5-10 and 16-17 trails, 11-12 special designation (odd = yearlong, even = seasonal)
+const FS_SYM={all:['1','2','5','6'],hwy:['3','4'],atv:['7','8','16','17'],moto:['9','10'],spec:['11','12']};
+const FS_DYN=[dynL(1,1,uv('symbol',FS_SYM,false,'spec')),dynL(2,2,uv('symbol',FS_SYM,true,'spec')),halo(101,1),halo(102,2)];
+const BLM_MODE={all:['ALL_MOTO_VEH','TECH_VEH_SHARED','TECH_VEH_SHARED ','TECH_HI_CLEAR_VEH_ONLY'],hwy:['STRT_LGL_VEH'],
+  atv:['MTC_ATV_UTV_ONLY','MTC_ATV_UTV_SHARED','MTC_ATV_ONLY','MTC_ATV_SHARED'],moto:['MTC_ONLY','MTC_SHARED','TECH_MTC_ONLY']};
+const BLM_WHERE="PLAN_ALLOW_MODE_TRNSPRT IS NULL OR PLAN_ALLOW_MODE_TRNSPRT NOT IN ('NON_MOTO_SHARED','BIKE_ONLY')";
+const R=20037508.342789244;
+const ExportTiles=L.TileLayer.extend({getTileUrl(c){const s=2*R/Math.pow(2,c.z),x0=-R+c.x*s,y1=R-c.y*s,hd=L.Browser.retina?2:1;
+  return this._url+'/export?'+new URLSearchParams({bbox:[x0,y1-s,x0+s,y1].map(n=>n.toFixed(2)).join(','),bboxSR:3857,imageSR:3857,size:256*hd+','+256*hd,dpi:96*hd,
+    format:'png32',transparent:true,dynamicLayers:this.options.dyn,f:'image'})}});
+const roadOpt={pane:'roads',minZoom:10,maxNativeZoom:17,maxZoom:19,tileSize:256,detectRetina:false};
+map.createPane('roads');map.getPane('roads').style.zIndex=445;
+const fsTiles=new ExportTiles(MVUM,{...roadOpt,dyn:JSON.stringify(FS_DYN),attribution:'USFS Motor Vehicle Use Maps'});
+const roadCanvas=L.canvas({pane:'roads',tolerance:0});
+const blmStyle=f=>({color:accCol(blmKey(f.properties.PLAN_ALLOW_MODE_TRNSPRT)),weight:3,opacity:.95,dashArray:/Trail/i.test(f.properties.PLAN_ASSET_CLASS||'')?'7 5':null});
+const blmLines=L.layerGroup([0,1,2,3].map(l=>L.esri.featureLayer({url:BLM_RT+'/'+l,where:BLM_WHERE,fields:['OBJECTID','PLAN_ALLOW_MODE_TRNSPRT','PLAN_ASSET_CLASS'],
+  pane:'roads',renderer:roadCanvas,minZoom:11,simplifyFactor:.5,precision:5,interactive:false,style:blmStyle,attribution:l?'':'BLM Ground Transportation'})));
+const roads=L.layerGroup([fsTiles,blmLines]);
+// Is a "MM/DD-MM/DD[,MM/DD-MM/DD]" window open today?
+const openNow=s=>{const d=new Date(),t=(d.getMonth()+1)*100+d.getDate();const rs=String(s||'').match(/\d{1,2}\/\d{1,2}\s*-\s*\d{1,2}\/\d{1,2}/g);if(!rs)return null;
+  return rs.some(r=>{const[a,b]=r.split('-').map(x=>{const[m,dd]=x.trim().split('/');return +m*100+ +dd});return a<=b?t>=a&&t<=b:t>=a||t<=b})};
+const FS_VEH=[['Passenger cars','passengervehicle','passengervehicle_datesopen'],['High-clearance / 4x4','highclearancevehicle','highclearancevehicle_datesopen'],
+  ['Full-size OHV / side-by-side over 50"','other_ohv_gt50inches','other_ohv_gt50_datesopen'],['ATV / UTV 50" or less','atv','atv_datesopen'],
+  ['Motorcycles','motorcycle','motorcycle_datesopen'],['E-bikes (class 1)','e_bike_class1','e_bike_class1_dur']];
+const fsKey=s=>Object.keys(FS_SYM).find(k=>FS_SYM[k].includes(String(s)))||'spec';
+const blmKey=m=>Object.keys(BLM_MODE).find(k=>BLM_MODE[k].includes(m))||'spec';
+const BLM_TXT={ALL_MOTO_VEH:'All motor vehicles',TECH_VEH_SHARED:'4x4 / high-clearance, shared',TECH_HI_CLEAR_VEH_ONLY:'High-clearance 4x4 only',STRT_LGL_VEH:'Street-legal vehicles only',
+  MTC_ATV_UTV_ONLY:'Motorcycles, ATVs and UTVs only',MTC_ATV_UTV_SHARED:'Motorcycles, ATVs and UTVs (shared)',MTC_ATV_ONLY:'Motorcycles and ATVs only',MTC_ATV_SHARED:'Motorcycles and ATVs (shared)',
+  MTC_ONLY:'Motorcycles only',MTC_SHARED:'Motorcycles (shared)',TECH_MTC_ONLY:'Technical motorcycle only',SNOW_MOTO_ONLY:'Snowmobiles only',SNOW_MOTO_SHARED:'Snowmobiles (shared)'};
+const fsRoute=p=>{const veh=FS_VEH.filter(v=>p[v[1]]==='open').map(v=>{const o=openNow(p[v[2]]);
+    return `${esc(v[0])}: ${esc(p[v[2]]||'open')}${o===true?' <b class="ok">open now</b>':o===false?' <b class="no">closed now</b>':''}`});
+  return `<div class="unit"><span class="sw" style="background:${accCol(fsKey(p.symbol))}"></span><b>${esc([p.id&&('FS '+p.id),p.name].filter(Boolean).join(' · ')||'Forest Service route')}</b>
+   <div class="s">${esc(p.mvum_symbol_name||'')}</div><div class="s">${veh.length?veh.join('<br>'):'No motor vehicles listed'}</div>
+   <div class="s" style="color:var(--dim)">${esc([p.operationalmaintlevel&&p.operationalmaintlevel.replace(/^\d+ - /,''),p.forestname,p.districtname].filter(Boolean).join(' · '))}</div></div>`};
+const blmRoute=p=>{const m=(p.PLAN_ALLOW_MODE_TRNSPRT||'').trim();
+  return `<div class="unit"><span class="sw" style="background:${accCol(blmKey(p.PLAN_ALLOW_MODE_TRNSPRT))}"></span><b>${esc(p.ROUTE_PRMRY_NM||'BLM route')}</b>
+   <div class="s">${esc((p.PLAN_OHV_ROUTE_DSGNTN==='Limited'?'Limited use ':'Open ')+(/Trail/i.test(p.PLAN_ASSET_CLASS||'')?'trail':'road'))}: ${esc(BLM_TXT[m]||'Vehicle types not listed')}</div>
+   ${p.PLAN_SEASON_RSTRCT_CODE==='YES'?'<div class="s"><b class="no">Seasonal restriction</b>. Check the BLM field office for dates.</div>':''}
+   ${p.OHV_DSGNTN_LIM_EXPLAIN?'<div class="s">'+esc(p.OHV_DSGNTN_LIM_EXPLAIN)+'</div>':''}
+   <div class="s" style="color:var(--dim)">${esc(['BLM',p.ADMIN_ST,p.OBSRVE_SRFCE_TYPE&&p.OBSRVE_SRFCE_TYPE!=='Unknown'&&p.OBSRVE_SRFCE_TYPE+' surface',p.TMA_ID].filter(Boolean).join(' · '))}</div></div>`};
+// Routes within about 14 screen pixels of the tap
+const routesNear=ll=>{const m=14*40075016*Math.cos(ll.lat*Math.PI/180)/Math.pow(2,map.getZoom()+8);
+  const nq=(url,fmt,where)=>new Promise(res=>L.esri.query({url}).where(where||'1=1').nearby(ll,m).returnGeometry(false).limit(3).run((err,fc)=>res(err?{err}:{html:(fc.features||[]).map(f=>fmt(f.properties))})));
+  return Promise.all([nq(MVUM+'/1',fsRoute),nq(MVUM+'/2',fsRoute),...[0,1,2,3].map(l=>nq(BLM_RT+'/'+l,blmRoute,BLM_WHERE))])};
+
+// Route shapes saved with an offline area, for tap info with no signal
+const ROUTE_SRC=[{k:'fs1',url:MVUM+'/1',fmt:fsRoute},{k:'fs2',url:MVUM+'/2',fmt:fsRoute},...[0,1,2,3].map(l=>({k:'blm'+l,url:BLM_RT+'/'+l,where:BLM_WHERE,fmt:blmRoute}))];
+const OVER={land,parcels:parcelLyr,units:unitLyr,roads,radar,fireNow,fireHist};
+const on=Object.assign({land:true,parcels:true,units:true,roads:true,radar:false,fireNow:true,fireHist:false},store.get('layers',{}));
 for(const k in OVER)if(on[k])OVER[k].addTo(map);
 
 const lowz=()=>{map.getContainer().classList.toggle('lowz',map.getZoom()<8);
   const z=map.getZoom(),h=[];
   if(on.parcels&&z<13)h.push('Zoom in to see property lines');
   if(on.units&&z<6)h.push('Zoom in to see hunt units');
+  if(on.roads&&z<11)h.push('Zoom in to see motorized roads and trails');
   if(on.fireHist&&z<8)h.push('Zoom in to see past burns');
   $('zh').textContent=h.join(' · ');$('zh').style.display=h.length?'block':'none';
   store.set('view',{c:[map.getCenter().lat,map.getCenter().lng],z})};
@@ -1015,7 +1078,7 @@ const q=(url,ll,geom)=>new Promise(res=>{L.esri.query({url}).intersects(ll).retu
 async function identify(ll){
   const my=++qid;hl.clearLayers();tapMk.setLatLng(ll).addTo(map);
   const st=Object.keys(STATES).filter(s=>inState(ll,s));
-  openSheet('id','This spot',`<div class="s" style="color:var(--dim)">${fmt(ll)}</div>`+row('rLand','Land manager')+row('rOwn','Property owner')+row('rUnit','Hunt unit')+row('rFire','Wildfire history')+
+  openSheet('id','This spot',`<div class="s" style="color:var(--dim)">${fmt(ll)}</div>`+row('rLand','Land manager')+row('rOwn','Property owner')+row('rUnit','Hunt unit')+(on.roads?row('rRoad','Motorized access'):'')+row('rFire','Wildfire history')+
     `<div class="btns"><button class="btn p" id="idWx">Weather here</button><button class="btn" id="idPin">Save as waypoint</button><button class="btn" id="idCopy">Copy coordinates</button></div>`);
   $('idPin').onclick=()=>addPin(ll);
   $('idWx').onclick=()=>weather(ll);
@@ -1042,6 +1105,12 @@ async function identify(ll){
     if(now.err&&hist.err)return setRow('rFire','Could not reach fire service','');
     const lines=hs.slice(0,6).map(f=>{const p=f.properties;return `<span class="sw" style="background:${ageCol(p.FIRE_YEAR_INT)}"></span>${esc(p.FIRE_YEAR_INT||'?')}: ${esc(p.INCIDENT||'Unnamed')}${p.GIS_ACRES?' ('+esc(Math.round(p.GIS_ACRES).toLocaleString())+' ac)':''}`});
     setRow('rFire',cur?'Active fire here: '+esc(cur.poly_IncidentName||''):(hs.length?'Burned '+hs.length+' time'+(hs.length>1?'s':'')+' on record':'No recorded fires'),lines.join('<br>'))});
+  // motorized routes near the tap (only while that layer is on)
+  if(on.roads)routesNear(ll).then(rs=>{if(my!==qid)return;
+    const hits=rs.flatMap(r=>r.html||[]);
+    if(!hits.length)return setRow('rRoad',rs.every(r=>r.err)?'Could not reach route services':'No designated route here',rs.every(r=>r.err)?'':'Tap right on a colored line. Only Forest Service and BLM routes are shown.');
+    const r=$('rRoad');r.querySelector('.v').textContent=hits.length+' route'+(hits.length>1?'s':'')+' here';r.querySelectorAll('.s,.unit').forEach(n=>n.remove());
+    r.insertAdjacentHTML('beforeend',hits.slice(0,4).join('')+'<p class="note">Always check the current Motor Vehicle Use Map and posted closures.</p>')});
   // hunt units: every species layer turned on in this state (or the state's main layer if none are on)
   let us=UNITS.filter(u=>st.includes(u.st)&&uOn.has(u.id));
   if(!us.length)us=UNITS.filter(u=>st.includes(u.st)&&u.def);
@@ -1124,13 +1193,16 @@ $('bLayers').onclick=()=>{
    ${c('parcels','Private property lines and owners','Montana, Colorado, Texas, North Carolina, Washington and Wisconsin. Zoom in close to see lines (Wisconsin needs very close).')}
    ${c('units','Hunt units','Pick a state, then the species you hunt.')}
    <div id="stList" class="stlist"></div>
+   <div class="grp">Access</div>
+   ${c('roads','Motorized roads and trails','Where you can legally drive on Forest Service and BLM land, from official Motor Vehicle Use Maps. Solid lines are roads, dashed lines are trails. Tap one to see which vehicles are allowed and the dates it is open. Zoom in to see them.')}
+   <div class="legend">${ACC.map(a=>`<span><span class="sw" style="background:${a[1]}"></span>${a[2]}</span>`).join('')}</div>
    <div class="grp">Weather and fire</div>
    ${c('radar','Weather radar','Live US radar, refreshes every 5 minutes. Tap the map and choose Weather here for forecast and past weather.')}
    ${c('fireNow','Current wildfires','Active fire perimeters and fire starts (NIFC). Tap a red dot for details.')}
    ${c('fireHist','Past fire burns','Mapped fire perimeters going back decades. Zoom in to see them.')}
    <div class="seg" style="grid-template-columns:repeat(4,minmax(0,1fr))">${[[5,'5 yrs'],[10,'10 yrs'],[20,'20 yrs'],[999,'All']].map(b=>`<button data-y="${b[0]}" aria-pressed="${b[0]===histYears}">${b[1]}</button>`).join('')}</div>
    <div class="legend">${AGE.map(a=>`<span><span class="sw" style="background:${a[1]}"></span>${a[2]}</span>`).join('')}</div>
-   <p class="note">Always confirm boundaries and regulations with the state agency before you hunt. Data comes from BLM, USGS, Esri, NIFC, the National Weather Service, Open-Meteo, Iowa Environmental Mesonet and state wildlife and GIS agencies.</p>`);
+   <p class="note">Always confirm boundaries and regulations with the state agency before you hunt. Data comes from BLM, the US Forest Service, USGS, Esri, NIFC, the National Weather Service, Open-Meteo, Iowa Environmental Mesonet and state wildlife and GIS agencies.</p>`);
   $('shB').querySelectorAll('[data-k]').forEach(i=>i.onchange=()=>{const k=i.dataset.k;on[k]=i.checked;i.checked?OVER[k].addTo(map):map.removeLayer(OVER[k]);store.set('layers',on);syncOff();lowz()});
   const drawSp=()=>{
     $('stList').innerHTML=HUNT_ST.map(k=>{const us=UNITS.filter(u=>u.st===k),n=us.filter(u=>uOn.has(u.id)).length,open=k===huntSt;
@@ -1155,7 +1227,7 @@ $('bLayers').onclick=()=>{
 
 // ---------- offline: save areas for no signal ----------
 // Saved tiles go in the 'cairn-tiles' cache, which the service worker (sw.js) reads first.
-// Saved hunt units and property lines go in 'cairn-areas' as GeoJSON and are drawn when there is no signal.
+// Saved hunt units, property lines and motorized routes go in 'cairn-areas' as GeoJSON and are drawn when there is no signal.
 const TILE_CACHE='cairn-tiles',AREA_CACHE='cairn-areas',MAX_TILES=15000,Z0=6;
 const canSave='caches' in window&&window.isSecureContext;
 let areas=store.get('areas',[]);
@@ -1163,12 +1235,13 @@ const lng2x=(lng,z)=>Math.max(0,Math.min(2**z-1,Math.floor((lng+180)/360*2**z)))
 const lat2y=(lat,z)=>{const r=lat*Math.PI/180;return Math.max(0,Math.min(2**z-1,Math.floor((1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*2**z)))};
 const KB={topo:18,sat:30,terrain:22};
 const tileTpls=a=>{const t=[];a.bases.forEach(k=>{const l=BASE[k];if(!l)return;(l.getLayers?l.getLayers():[l]).forEach((x,i)=>t.push({url:x._url,max:x.options.maxNativeZoom??x.options.maxZoom,kb:i?4:KB[k]}))});
-  if(a.land)t.push({url:landLo._url,max:landLo.options.maxZoom,kb:6});return t};
+  if(a.land)t.push({url:landLo._url,max:landLo.options.maxZoom,kb:6});
+  if(a.roads)[fsTiles].forEach(l=>t.push({get:c=>l.getTileUrl(c),min:l.options.minZoom,max:l.options.maxNativeZoom,kb:2}));return t};
 // Walk every tile URL of an area (fn), or just count tiles and estimate size (no fn).
 function eachTile(a,fn){let n=0,kb=0;
-  for(const t of tileTpls(a))for(let z=Z0;z<=Math.min(a.z,t.max);z++){
+  for(const t of tileTpls(a))for(let z=Math.max(Z0,t.min||0);z<=Math.min(a.z,t.max);z++){
     const x0=lng2x(a.bb[1],z),x1=lng2x(a.bb[3],z),y0=lat2y(a.bb[2],z),y1=lat2y(a.bb[0],z),c=(x1-x0+1)*(y1-y0+1);
-    n+=c;kb+=c*t.kb;if(fn)for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)fn(L.Util.template(t.url,{z,x,y}))}
+    n+=c;kb+=c*t.kb;if(fn)for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)fn(t.get?t.get({z,x,y}):L.Util.template(t.url,{z,x,y}))}
   return {n,kb}}
 const bbHit=(a,b)=>!(a[0]>b[2]||a[2]<b[0]||a[1]>b[3]||a[3]<b[1]);
 const areaKey=(id,k)=>new URL('offline-area/'+id+'/'+k+'.json',document.baseURI).href;
@@ -1177,7 +1250,7 @@ let dz=store.get('dlZoom',15),dBases=store.get('dlBases',null);
 function planArea(){const b=map.getBounds(),bb=[Math.max(-85,b.getSouth()),Math.max(-180,b.getWest()),Math.min(85,b.getNorth()),Math.min(180,b.getEast())];
   const st=Object.keys(STATES).filter(k=>bbHit(STATES[k].bb,bb)),unitIds=[];
   st.forEach(k=>{let us=UNITS.filter(u=>u.st===k&&uOn.has(u.id));if(!us.length)us=UNITS.filter(u=>u.st===k&&u.def);unitIds.push(...us.map(u=>u.id))});
-  return {bb,z:dz,bases:(dBases||[baseKey]).filter(k=>BASE[k]),land:true,unitIds,parcels:PARCELS.filter(p=>st.includes(p.st)).map(p=>p.st)}}
+  return {bb,z:dz,bases:(dBases||[baseKey]).filter(k=>BASE[k]),land:true,roads:!!on.roads,unitIds,parcels:PARCELS.filter(p=>st.includes(p.st)).map(p=>p.st)}}
 
 // Ask a map service for every feature in the area (paged), as GeoJSON.
 const qArea=(url,where,bb,jsonp,max)=>new Promise(res=>{const all=[];let partial=false;
@@ -1207,8 +1280,8 @@ async function saveArea(a){
   await Promise.all(Array.from({length:6},worker));
   // hunt units and property lines for the area
   const ac=await caches.open(AREA_CACHE);a.partial=[];
-  if(!dl.cancel){dl.stage='Saving hunt units and property lines';dl.done=0;dl.total=a.unitIds.length+a.parcels.length;dlPaint();
-    const okU=[],okP=[];
+  if(!dl.cancel){dl.stage='Saving hunt units, property lines and routes';dl.done=0;dl.total=a.unitIds.length+a.parcels.length+(a.roads?ROUTE_SRC.length:0);dlPaint();
+    const okU=[],okP=[],okR=[];
     for(const id of a.unitIds){if(dl.cancel)break;const u=UNITS.find(x=>x.id===id);
       if(u.ut)await utLoad(u);
       const fc=await qArea(u.url,u.where,a.bb,u.jsonp,4000);
@@ -1218,8 +1291,12 @@ async function saveArea(a){
       const fc=await qArea(p.map+'/'+p.layer,'1=1',a.bb,false,6000);
       if(fc){await putJson(ac,areaKey(a.id,'p-'+st),fc);okP.push(st);if(fc.partial)a.partial.push(STATES[st].name)}else dl.fail++;
       dl.done++;dlPaint()}
-    a.unitIds=okU;a.parcels=okP}
-  else{a.unitIds=[];a.parcels=[]}
+    if(a.roads)for(const r of ROUTE_SRC){if(dl.cancel)break;
+      const fc=await qArea(r.url,r.where,a.bb,false,5000);
+      if(fc){await putJson(ac,areaKey(a.id,'r-'+r.k),fc);okR.push(r.k)}else dl.fail++;
+      dl.done++;dlPaint()}
+    a.unitIds=okU;a.parcels=okP;a.routes=okR}
+  else{a.unitIds=[];a.parcels=[];a.routes=[]}
   a.tiles=urls.length;a.bytes=dl.bytes;a.fails=dl.fail;a.stopped=dl.cancel;a.t=Date.now();
   areas.push(a);store.set('areas',areas);savedP=null;
   const msg=dl.cancel?'Stopped. Kept what was saved so far.':(dl.fail?`Saved, but ${dl.fail} pieces failed. Try saving again with better signal.`:'Area saved. It will work with no signal.');
@@ -1236,14 +1313,16 @@ async function delArea(id){const a=areas.find(x=>x.id===id);if(!a)return;
 // Saved hunt units and property lines, read back for drawing and for tap-to-identify with no signal
 let savedP=null;
 const loadSaved=()=>savedP||(savedP=(async()=>{const out=[];if(!canSave)return out;const ac=await caches.open(AREA_CACHE);
-  for(const a of areas){const e={a,units:[],parcels:[]};
+  for(const a of areas){const e={a,units:[],parcels:[],routes:[]};
+    for(const k of a.routes||[]){const r=await ac.match(areaKey(a.id,'r-'+k)),src=ROUTE_SRC.find(x=>x.k===k);if(r&&src)e.routes.push({k,fmt:src.fmt,fc:await r.json()})}
     for(const id of a.unitIds||[]){const r=await ac.match(areaKey(a.id,'u-'+id)),u=UNITS.find(x=>x.id===id);if(r&&u)e.units.push({u,fc:await r.json()})}
     for(const st of a.parcels||[]){const r=await ac.match(areaKey(a.id,'p-'+st)),p=PARCELS.find(x=>x.st===st);if(r&&p)e.parcels.push({p,fc:await r.json()})}
     out.push(e)}
   return out})());
 map.createPane('parcelOff');map.getPane('parcelOff').style.zIndex=421;map.getPane('parcelOff').style.pointerEvents='none';
-const offUnits=L.layerGroup(),offParcels=L.layerGroup(),parcelCanvas=L.canvas({pane:'parcelOff'});
-async function buildOffline(){const s=await loadSaved(),seen=new Set();offUnits.clearLayers();offParcels.clearLayers();
+const offUnits=L.layerGroup(),offParcels=L.layerGroup(),offRoutes=L.layerGroup(),parcelCanvas=L.canvas({pane:'parcelOff'});
+async function buildOffline(){const s=await loadSaved(),seen=new Set();offUnits.clearLayers();offParcels.clearLayers();offRoutes.clearLayers();
+  s.forEach(e=>e.routes.forEach(({k,fc})=>{if(k.startsWith('blm'))offRoutes.addLayer(L.geoJSON(fc,{renderer:roadCanvas,interactive:false,style:blmStyle}))}));
   s.forEach(e=>{
     e.units.forEach(({u,fc})=>{if(!uOn.has(u.id)&&!(u.def&&!UNITS.some(x=>x.st===u.st&&uOn.has(x.id))))return;
       const fs=fc.features.filter(f=>{const k=u.id+':'+(f.id??JSON.stringify(f.properties));if(seen.has(k))return false;seen.add(k);return true});
@@ -1251,7 +1330,7 @@ async function buildOffline(){const s=await loadSaved(),seen=new Set();offUnits.
         style:{color:SP[u.sp][1],weight:2.2,opacity:.95,fill:false,dashArray:u.sp==='all'?'6 4':null},
         onEachFeature:(f,l)=>{if(u.noLabels)return;const t=(u.lbl||genLbl)(f.properties);if(t!=null)l.bindTooltip(esc(t),{permanent:true,direction:'center',className:'ulbl',interactive:false})}}))});
     e.parcels.forEach(({fc})=>offParcels.addLayer(L.geoJSON(fc,{renderer:parcelCanvas,interactive:false,style:{color:'#ff3b30',weight:1.3,opacity:.9,fill:false}})))})}
-const syncOff=()=>{if(offline&&on.units)offUnits.addTo(map);else offUnits.remove();if(offline&&on.parcels)offParcels.addTo(map);else offParcels.remove()};
+const syncOff=()=>{if(offline&&on.roads){offRoutes.addTo(map);roads.removeLayer(blmLines)}else{offRoutes.remove();roads.addLayer(blmLines)}if(offline&&on.units)offUnits.addTo(map);else offUnits.remove();if(offline&&on.parcels)offParcels.addTo(map);else offParcels.remove()};
 map.on('zoomend',()=>{map.getPane('parcelOff').style.display=map.getZoom()<13?'none':''});map.fire('zoomend');
 
 // Signal on/off. With no signal, public land past zoom 14 is drawn from the saved zoom 14 tiles.
@@ -1271,6 +1350,14 @@ async function identifyOffline(ll,my,st){
   const s=await loadSaved();if(my!==qid)return;
   const pt=[ll.lng,ll.lat],mine=s.filter(e=>ll.lat>=e.a.bb[0]&&ll.lat<=e.a.bb[2]&&ll.lng>=e.a.bb[1]&&ll.lng<=e.a.bb[3]);
   const hint='Save this area for offline (download button) while you have signal.';
+  if(on.roads){const rh=[],tp=map.latLngToLayerPoint(ll),seenR=new Set();
+    mine.forEach(e=>e.routes.forEach(({fmt,fc})=>fc.features.forEach(f=>{const g=f.geometry;if(!g)return;
+      const k=JSON.stringify(f.properties);if(seenR.has(k))return;
+      const ls=g.type==='LineString'?[g.coordinates]:g.type==='MultiLineString'?g.coordinates:[];
+      if(ls.some(l=>l.some((c,i)=>i&&L.LineUtil.pointToSegmentDistance(tp,map.latLngToLayerPoint([l[i-1][1],l[i-1][0]]),map.latLngToLayerPoint([c[1],c[0]]))<=14))){seenR.add(k);rh.push(fmt(f.properties))}})));
+    if(rh.length){const r=$('rRoad');r.querySelector('.v').textContent=rh.length+' route'+(rh.length>1?'s':'')+' here';r.querySelectorAll('.s,.unit').forEach(n=>n.remove());
+      r.insertAdjacentHTML('beforeend',rh.slice(0,4).join('')+'<p class="note">From your saved area. Check posted closures.</p>')}
+    else setRow('rRoad',mine.some(e=>e.routes.length)?'No designated route here':'Not in a saved area',mine.some(e=>e.routes.length)?'Tap right on a colored line.':hint)}
   let own=null;
   for(const e of mine){for(const {p,fc} of e.parcels){const f=fc.features.find(f=>inPoly(pt,f.geometry));if(f){own={p,f};break}}if(own)break}
   if(own){const d=own.p.pick(own.f.properties);hl.addData(own.f);

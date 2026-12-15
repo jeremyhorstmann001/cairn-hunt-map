@@ -17,7 +17,8 @@ self.addEventListener('activate', e => {
 
 const MATCH = { ignoreVary: true };
 const timeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-const isTile = u => /\/tile\/\d+\/\d+\/\d+$/.test(u.pathname);
+const isTile = u => /\/tile\/\d+\/\d+\/\d+$/.test(u.pathname)
+  || (/\/(EDW_MVUM_02|BLM_Natl_GTLF_Public_Display)\/MapServer\/export$/.test(u.pathname) && u.searchParams.get('f') === 'image'); // motorized roads and trails, drawn as fixed tiles
 const isLive = u => u.hostname === 'mesonet.agron.iastate.edu'; // radar: always live, never kept
 const isData = u => /\/(query|identify)$/.test(u.pathname) || u.hostname === 'api.weather.gov' || /open-meteo\.com$/.test(u.hostname);
 const isFont = u => u.hostname === 'fonts.googleapis.com' || u.hostname === 'fonts.gstatic.com';
